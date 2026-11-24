@@ -163,7 +163,7 @@ jobs:
           mkdir -p dist/prebuilds
           for t in darwin-arm64 ios-arm64 ios-arm64-simulator; do
             mkdir -p "dist/prebuilds/$t"
-            cp "staged/prebuild-apple/prebuilds/$t/peartube-ubit-bare.bare" "dist/prebuilds/$t/peartube-ubit-bare.bare"
+            cp "staged/prebuild-apple/$t/peartube-ubit-bare.bare" "dist/prebuilds/$t/peartube-ubit-bare.bare"
             file "dist/prebuilds/$t/peartube-ubit-bare.bare"
           done
           for t in linux-x64 linux-arm64 android-arm64; do
