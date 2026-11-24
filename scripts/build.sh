@@ -22,7 +22,8 @@ case "$target" in
     triple=aarch64-apple-darwin
     c_compiler=$(xcrun --find clang 2>/dev/null || command -v clang)
     cxx_compiler=$(xcrun --find clang++ 2>/dev/null || command -v clang++)
-    set -- -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_OSX_ARCHITECTURES=arm64 "-DCMAKE_C_COMPILER=$c_compiler" "-DCMAKE_CXX_COMPILER=$cxx_compiler"
+    export MACOSX_DEPLOYMENT_TARGET=13.0
+    set -- -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 "-DCMAKE_C_COMPILER=$c_compiler" "-DCMAKE_CXX_COMPILER=$cxx_compiler"
     ;;
 
   ios-arm64)
