@@ -28,6 +28,12 @@ type DownloadCb = extern "C" fn(
 struct SendPtr(*mut c_void);
 unsafe impl Send for SendPtr {}
 
+impl SendPtr {
+    fn as_ptr(&self) -> *mut c_void {
+        self.0
+    }
+}
+
 fn runtime() -> &'static Runtime {
     static RT: OnceLock<Runtime> = OnceLock::new();
     RT.get_or_init(|| {
@@ -311,7 +317,7 @@ pub extern "C" fn ubit_bare_download_async(
                     .and_then(|t| i64::try_from(t).ok())
                     .filter(|&t| t > 0)
                     .unwrap_or(-1);
-                cb(pctx.0, p.downloaded, total);
+                cb(pctx.as_ptr(), p.downloaded, total);
             }) as ubit::ProgressCallback
         });
 
