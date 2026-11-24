@@ -1,0 +1,184 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  apple:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci --no-audit --no-fund
+      - name: Build darwin-arm64, ios-arm64, and ios-arm64-simulator prebuilds
+        run: |
+          sh scripts/build.sh darwin-arm64
+          sh scripts/build.sh ios-arm64
+          sh scripts/build.sh ios-arm64-simulator
+      - name: Verify Mach-O binaries & run Bare addon test on macOS
+        run: |
+          file prebuilds/darwin-arm64/peartube-ubit-bare.bare | tee /dev/stderr | grep -q "Mach-O 64-bit dynamically linked shared library arm64"
+          file prebuilds/ios-arm64/peartube-ubit-bare.bare | tee /dev/stderr | grep -q "Mach-O 64-bit dynamically linked shared library arm64"
+          file prebuilds/ios-arm64-simulator/peartube-ubit-bare.bare | tee /dev/stderr | grep -q "Mach-O 64-bit dynamically linked shared library arm64"
+          node ./node_modules/bare/bin/bare -e "console.log(Object.keys(require('./binding.js')).join(','))"
+          node ./node_modules/bare/bin/bare test/addon.test.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prebuild-apple
+          path: |
+            prebuilds/darwin-arm64/peartube-ubit-bare.bare
+            prebuilds/ios-arm64/peartube-ubit-bare.bare
+            prebuilds/ios-arm64-simulator/peartube-ubit-bare.bare
+          if-no-files-found: error
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+            docker_platform: linux/amd64
+            file_match: 'ELF 64-bit LSB shared object, x86-64'
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            docker_platform: linux/arm64
+            file_match: 'ELF 64-bit LSB shared object, ARM aarch64'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.target }} prebuild in Debian 12 (glibc 2.36)
+        run: |
+          docker run --rm --platform ${{ matrix.docker_platform }} \
+            -v "$PWD:/work" -w /work \
+            node:22-bookworm-slim \
+            sh -ceu '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake pkg-config file >/dev/null
+              export RUSTUP_HOME=/tmp/rustup CARGO_HOME=/tmp/cargo
+              curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable >/dev/null 2>&1
+              export PATH="/tmp/cargo/bin:$PATH"
+              npm ci --ignore-scripts --no-audit --no-fund >/dev/null
+              sh scripts/build.sh "${{ matrix.target }}"
+            '
+      - name: Verify ELF and run test in distroless Debian 12
+        run: |
+          file prebuilds/${{ matrix.target }}/peartube-ubit-bare.bare | tee /dev/stderr | grep -q "${{ matrix.file_match }}"
+          printf 'node_modules\nbuild-*\ntarget\n.git\n' > .dockerignore
+          docker build --platform ${{ matrix.docker_platform }} -t ubit-probe-${{ matrix.target }} -f - . <<'EOF'
+          FROM docker.io/library/node:22-bookworm-slim AS deps
+          WORKDIR /app
+          COPY package.json package-lock.json ./
+          RUN npm ci --no-audit --no-fund \
+            && PLATFORM=$(basename node_modules/bare-runtime-linux-* | sed 's/^bare-runtime-//') \
+            && mv node_modules/bare-runtime-$PLATFORM/bin/bare /bare && chmod +x /bare
+          FROM gcr.io/distroless/cc-debian12
+          COPY --from=deps /bare /usr/local/bin/bare
+          WORKDIR /app
+          COPY package.json binding.js ./
+          COPY js ./js
+          COPY test ./test
+          COPY --from=deps /app/node_modules ./node_modules
+          COPY prebuilds/${{ matrix.target }} ./prebuilds/${{ matrix.target }}
+          ENTRYPOINT ["/usr/local/bin/bare"]
+          EOF
+          rm -f .dockerignore
+          docker run --rm --platform ${{ matrix.docker_platform }} ubit-probe-${{ matrix.target }} test/addon.test.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prebuild-${{ matrix.target }}
+          path: prebuilds/${{ matrix.target }}/peartube-ubit-bare.bare
+          if-no-files-found: error
+
+  android-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r29
+          add-to-path: false
+      - run: npm ci --no-audit --no-fund
+      - name: Build android-arm64 prebuild
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: sh scripts/build.sh android-arm64
+      - name: Verify ELF, 16 KiB page alignment & BARE_MODULE symbol
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          file prebuilds/android-arm64/peartube-ubit-bare.bare | tee /dev/stderr | grep -q "ELF 64-bit LSB shared object, ARM aarch64"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -l prebuilds/android-arm64/peartube-ubit-bare.bare | grep -Eq 'LOAD .*0x4000'
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only prebuilds/android-arm64/peartube-ubit-bare.bare | grep -q 'bare_register_module_v0'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prebuild-android-arm64
+          path: prebuilds/android-arm64/peartube-ubit-bare.bare
+          if-no-files-found: error
+
+  bundle-prebuilds:
+    needs: [apple, linux, android-arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download all target prebuilds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: prebuild-*
+          path: staged
+      - name: Assemble prebuilds/ tree and SHA256SUMS.txt
+        run: |
+          set -eu
+          mkdir -p dist/prebuilds
+          for t in darwin-arm64 ios-arm64 ios-arm64-simulator; do
+            mkdir -p "dist/prebuilds/$t"
+            cp "staged/prebuild-apple/prebuilds/$t/peartube-ubit-bare.bare" "dist/prebuilds/$t/peartube-ubit-bare.bare"
+            file "dist/prebuilds/$t/peartube-ubit-bare.bare"
+          done
+          for t in linux-x64 linux-arm64 android-arm64; do
+            mkdir -p "dist/prebuilds/$t"
+            cp "staged/prebuild-$t/peartube-ubit-bare.bare" "dist/prebuilds/$t/peartube-ubit-bare.bare"
+            file "dist/prebuilds/$t/peartube-ubit-bare.bare"
+          done
+          tar -C dist -czf dist/peartube-ubit-bare-prebuilds.tar.gz prebuilds
+          (cd dist && sha256sum prebuilds/*/peartube-ubit-bare.bare peartube-ubit-bare-prebuilds.tar.gz > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prebuilds
+          path: |
+            dist/prebuilds/**/peartube-ubit-bare.bare
+            dist/peartube-ubit-bare-prebuilds.tar.gz
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
