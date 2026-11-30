@@ -15,7 +15,7 @@ path = "src/lib.rs"
 serde_json = "1"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
-ubit = { git = "https://github.com/ayooooo123/ubit.git", rev = "a243219e3b98387e80526122a28f91b0b533be10" }
+ubit = { git = "https://github.com/ayooooo123/ubit.git", rev = "774d3cdfa40dec063a6c22dfaac7d10b0ad5aa1e" }
 
 [profile.release]
 opt-level = "z"

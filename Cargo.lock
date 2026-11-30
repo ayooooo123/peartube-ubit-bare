@@ -302,7 +302,7 @@ dependencies = [
 [[package]]
 name = "ubit"
 version = "0.3.3"
-source = "git+https://github.com/ayooooo123/ubit.git?rev=a243219e3b98387e80526122a28f91b0b533be10#a243219e3b98387e80526122a28f91b0b533be10"
+source = "git+https://github.com/ayooooo123/ubit.git?rev=774d3cdfa40dec063a6c22dfaac7d10b0ad5aa1e#774d3cdfa40dec063a6c22dfaac7d10b0ad5aa1e"
 dependencies = [
  "cc",
  "rustls",
